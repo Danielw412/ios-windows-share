@@ -72,6 +72,9 @@ $shortcut = $shell.CreateShortcut($lnk)
 $shortcut.TargetPath = $exe
 $shortcut.Description = 'Clipboard and file sharing with your iPhone'
 $shortcut.Save()
+# Create the Run key only when missing: New-Item -Force on an existing key
+# would delete the other programs' startup entries.
+if (-not (Test-Path $run)) { New-Item -Path $run | Out-Null }
 Set-ItemProperty -Path $run -Name $name -Value "`"$exe`""
 
 Write-Host "Installed $name to $dir."
