@@ -1,0 +1,8 @@
+/build/
+/dist/
+/server/share-relay
+*.pdb
+*.obj
+*.res
+__pycache__/
+relay.json

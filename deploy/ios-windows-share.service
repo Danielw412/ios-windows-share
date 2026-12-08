@@ -1,0 +1,13 @@
+[Unit]
+Description=iOS Windows Share relay
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/share-relay -config %h/.local/share/ios-windows-share/relay.json
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

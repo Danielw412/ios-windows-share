@@ -1,0 +1,90 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    name: Linux relay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Test
+        working-directory: server
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race ./...
+      - name: Check installer
+        run: sh -n deploy/install.sh
+      - name: Build
+        run: |
+          version="$GITHUB_REF_NAME"
+          [ "$GITHUB_REF_TYPE" = tag ] || version="dev-${GITHUB_SHA::7}"
+          mkdir -p dist
+          for arch in amd64 arm64 arm; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch GOARM=6 go build -C server -trimpath \
+              -ldflags "-s -w -X main.version=$version" -o "../dist/share-relay-linux-$arch" .
+          done
+          cp deploy/install.sh windows/install.ps1 dist/
+          ./dist/share-relay-linux-amd64 -version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: relay
+          path: dist/
+
+  windows:
+    name: Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and run clipboard test
+        shell: cmd
+        run: windows\build.cmd test
+      - name: Test installer
+        shell: powershell
+        run: |
+          .\windows\install.ps1 -Source build\ios-windows-share.exe -NoLaunch
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\iOS Windows Share\ios-windows-share.exe'
+          $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if (-not (Test-Path $exe)) { throw 'ios-windows-share.exe was not installed' }
+          if ($run.'iOS Windows Share' -ne "`"$exe`"") { throw 'startup entry missing' }
+          .\windows\install.ps1 -Uninstall
+          if (Test-Path $exe) { throw 'uninstall left the program behind' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: build/ios-windows-share.exe
+
+  release:
+    name: Publish release
+    if: github.ref_type == 'tag'
+    needs: [relay, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" * \
+            --title "iOS Windows Share $GITHUB_REF_NAME" --notes-file ../.github/release-notes.md
