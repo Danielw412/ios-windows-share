@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,14 @@ func newRelay(c config) (*relay, error) {
 		s.mu.Lock()
 		v := s.fileListLocked(s.c.device(r))
 		s.mu.Unlock()
+		if r.URL.Query().Get("view") == "shortcuts" {
+			menu := make(map[string]string, len(v))
+			for _, f := range v {
+				menu[f.Name+" ["+f.ID+"]"] = "/files/" + f.ID + "/" + url.PathEscape(f.Name)
+			}
+			writeJSON(w, 200, menu)
+			return
+		}
 		writeJSON(w, 200, v)
 	})
 	s.mux.HandleFunc("POST /files.tar", s.uploadArchive)

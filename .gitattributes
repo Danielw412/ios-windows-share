@@ -2,5 +2,6 @@
 *.go text eol=lf
 *.sh text eol=lf
 *.service text eol=lf
+*.shortcut text eol=lf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf

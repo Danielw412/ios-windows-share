@@ -129,6 +129,30 @@ func TestShortcutClipboard(t *testing.T) {
 	f.check(do("POST", "/clipboard", "", strings.NewReader("")), 400)
 }
 
+func TestShortcutFilePicker(t *testing.T) {
+	f := setup(t)
+	path := "/files?view=shortcuts"
+	f.check(f.request("GET", path, "", "", nil), 401)
+	f.check(f.request("POST", "/files?name=Notes%20%231.txt", "windows", "", strings.NewReader("notes")), 201)
+	f.check(f.request("POST", "/files?name=Notes%20%231.txt", "windows", "", strings.NewReader("notes")), 201)
+	f.check(f.request("POST", "/files?name=own.txt", "iphone", "", strings.NewReader("own")), 201)
+	var menu map[string]string
+	if err := json.Unmarshal(f.check(f.request("GET", path, "iphone", "", nil), 200), &menu); err != nil {
+		t.Fatal(err)
+	}
+	if len(menu) != 2 {
+		t.Fatalf("expected two distinct files, got %v", menu)
+	}
+	for label, path := range menu {
+		if !strings.HasPrefix(label, "Notes #1.txt [") || !strings.HasSuffix(path, "/Notes%20%231.txt") {
+			t.Fatalf("unexpected file picker entry %q: %q", label, path)
+		}
+		if body := string(f.check(f.request("GET", path, "iphone", "", nil), 200)); body != "notes" {
+			t.Fatalf("unexpected download %q", body)
+		}
+	}
+}
+
 func makeTar(t *testing.T, entries ...*tar.Header) *bytes.Buffer {
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)

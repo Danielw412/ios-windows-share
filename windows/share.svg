@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 100 100" width="1024" height="1024">
+  <title>iOS Windows Share</title>
+  <defs>
+    <linearGradient id="blue" x1="25%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#188bff"/>
+      <stop offset="1" stop-color="#3434df"/>
+    </linearGradient>
+    <path id="arrow" d="M17 46C17 33 26 24 40 24H56V19
+      C56 16.2 59.2 14.7 61.4 16.4L79 30.4
+      C81 32 81 35 79 36.6L61.4 50.6
+      C59.2 52.3 56 50.8 56 48V43H34
+      C28 43 24 44.5 20 48C18.8 49.05 17 48.3 17 46Z"/>
+  </defs>
+  <path fill="url(#blue)" d="M50 0C72 0 83 0 91.5 8.5
+    S100 28 100 50 100 83 91.5 91.5 72 100 50 100
+    17 100 8.5 91.5 0 72 0 50 0 17 8.5 8.5 28 0 50 0Z"/>
+  <use xlink:href="#arrow" fill="#fff"/>
+  <use xlink:href="#arrow" fill="#8bfff2" transform="rotate(180 50 50)"/>
+</svg>

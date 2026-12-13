@@ -163,6 +163,7 @@ var version = "dev" // set at release build time
 func main() {
 	log.SetFlags(0)
 	path := flag.String("config", "relay.json", "private JSON configuration")
+	initFile := flag.Bool("init", false, "create configuration with random per-device tokens")
 	doSetup := flag.Bool("setup", false, "create or update the configuration, enable Tailscale Serve, and print pairing details")
 	iphone := flag.String("iphone", "auto", "with -setup: tailnet device name of the iPhone, auto, or none")
 	port := flag.Int("port", 8799, "with -setup: port for a new configuration")
@@ -171,6 +172,18 @@ func main() {
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
+		return
+	}
+	if *initFile {
+		f, err := os.OpenFile(*path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			log.Fatal(err)
+		}
+		enc := json.NewEncoder(f)
+		enc.SetIndent("", "  ")
+		if err := errors.Join(enc.Encode(defaults()), f.Close()); err != nil {
+			log.Fatal(errors.Join(err, os.Remove(*path)))
+		}
 		return
 	}
 	if *doSetup {

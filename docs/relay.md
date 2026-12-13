@@ -41,6 +41,7 @@ sudo loginctl enable-linger "$USER"           # keep it running while you are lo
 | Command | Purpose |
 | --- | --- |
 | `share-relay -config <file>` | Run the relay. The systemd service runs this. |
+| `share-relay -config <file> -init` | Create a new configuration with random tokens for a manual setup. |
 | `share-relay -config <file> -setup [-iphone <name>\|auto\|none] [-port <n>]` | Create or update the configuration, enable Tailscale Serve, and print the relay URL and Windows token. |
 | `share-relay -config <file> -show-token windows` | Print one device's token. |
 | `share-relay -version` | Print the version. |
@@ -115,6 +116,7 @@ The API uses raw request and response bodies: UTF-8 text, PNG, or file bytes, wi
 | `POST /files?name=<url-encoded name>` | Streams one file and returns `201` with `id`, sanitized `name`, `size`, `type`, `source`, and `expires`. |
 | `POST /files.tar` | Unpacks a tar archive in ustar, pax, or GNU format into one file per regular entry. Folders are flattened, and macOS `._*` and `.DS_Store` entries are skipped. The relay publishes all files only after the whole archive arrives. Returns `201` with the list, `400` for a damaged archive, or `422` when the archive has no files. |
 | `GET /files` | Lists waiting files that other devices sent. |
+| `GET /files?view=shortcuts` | Returns a dictionary of filename-and-ID labels and download paths for the importable iPhone templates. |
 | `GET /files/{id}/{name}` | Downloads a file, with `Content-Disposition`, `ETag`, and byte ranges for resuming. `GET /files/{id}` also works. |
 | `GET /files.tar` | Streams all waiting files that other devices sent as one tar archive. Repeated names get ` (2)`, ` (3)`, and so on. After the whole archive is sent, the relay deletes those files. Returns `204` when nothing is waiting. `HEAD` is refused so it cannot use up files. |
 | `DELETE /files/{id}` | Deletes a file. |

@@ -1,4 +1,5 @@
 #include "client.hpp"
+#include "resource.h"
 #include <cstdio>
 #include <ctime>
 
@@ -78,7 +79,9 @@ void addIcon() {
   icon.uID = 1;
   icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
   icon.uCallbackMessage = WM_APP + 10;
-  icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+  icon.hIcon = static_cast<HICON>(LoadImageW(
+      GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_SHARE), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
   wcscpy_s(icon.szTip, AppName);
   Shell_NotifyIconW(NIM_ADD, &icon);
 }
@@ -488,6 +491,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     autoFiles = setting(L"AutoFiles") != L"0";
     WNDCLASSW wc{};
     wc.hInstance = inst;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_SHARE));
     wc.lpszClassName = ClassName;
     wc.lpfnWndProc = windowProc;
     if (!RegisterClassW(&wc))

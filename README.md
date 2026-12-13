@@ -119,6 +119,7 @@ Running either installer again updates to the latest release and keeps your sett
 ## Documentation
 
 - [iPhone Shortcuts guide](docs/shortcuts.md)
+- [Importable iPhone Shortcut templates](ios/README.md)
 - [Linux relay: installation, configuration, security, and HTTP API](docs/relay.md)
 - [Windows app: tray menu, hotkeys, files, and removal](docs/windows.md)
 - [Development: building, testing, and releasing](docs/development.md)
