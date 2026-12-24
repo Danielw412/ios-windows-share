@@ -34,7 +34,8 @@ using std::string;
 using std::wstring;
 constexpr size_t MaxClip = 64u << 20;
 constexpr UINT ApplyClip = WM_APP + 1, Notice = WM_APP + 2,
-               Refresh = WM_APP + 3;
+               Refresh = WM_APP + 3, SyncReady = WM_APP + 4,
+               SyncAgain = WM_APP + 5;
 extern HWND mainWindow;
 extern std::atomic<unsigned> generation;
 extern std::atomic<bool> autoReceive, autoSend, autoFiles;
@@ -53,8 +54,23 @@ string utf8(const wstring &s);
 void notify(const wstring &s);
 void startEvents();
 std::optional<wstring> automaticWriteCondition();
-void fetchClipboard(bool manual);
-void uploadPaths(std::vector<fs::path> paths);
+void fetchClipboard(bool manual, bool announce = false);
+void uploadPaths(std::vector<fs::path> paths, uint64_t copy = 0);
+
+// Clicking the tray icon asks the relay for a fresh snapshot, then acts on
+// whichever unsynced event happened last. Events are numbered in the order this
+// PC saw them; 0 means there is nothing to sync.
+struct SyncPlan {
+  bool send, clipboard, files;
+};
+SyncPlan planSync(uint64_t local, uint64_t clipboard, uint64_t files);
+void requestSync();
+void runSync();
+uint64_t nextEvent();
+void noteClipboardChange();
+uint64_t unsentCopy();
+bool sendingCopy();
+void endSend(uint64_t copy, bool sent);
 
 class Queue {
   std::mutex m;
@@ -74,10 +90,10 @@ struct Clip {
   Bytes bytes;
   DWORD sequence{};
   unsigned generation{};
-  bool manual{};
+  bool manual{}, announce{};
   uint64_t ticket{};
 };
-void sendClipboard(bool manual);
+void sendClipboard(bool manual, bool sync = false);
 bool applyClipboard(Clip &c);
 void renderImage(HWND window, UINT format);
 void discardImage();

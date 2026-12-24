@@ -110,12 +110,38 @@ int main() {
     newestClip = 1;
     check(applyClipboard(text) && GetClipboardSequenceNumber() == seq,
           "superseded receive was ignored");
+
+    auto plan = [](uint64_t local, uint64_t clip, uint64_t files) {
+      auto p = planSync(local, clip, files);
+      return (p.send ? 4 : 0) + (p.clipboard ? 2 : 0) + (p.files ? 1 : 0);
+    };
+    check(plan(0, 0, 0) == 0, "sync with nothing new");
+    check(plan(3, 1, 2) == 4, "sync sends the newest copy");
+    check(plan(1, 2, 0) == 2, "sync receives a newer clipboard");
+    check(plan(1, 0, 2) == 1, "sync receives newer files");
+    check(plan(2, 1, 3) == 1, "sync keeps a copy newer than the clipboard");
+    check(plan(1, 3, 2) == 3, "sync receives clipboard and files");
+
+    // The clipboard still holds an image that this app applied.
+    noteClipboardChange();
+    check(!unsentCopy(), "received items are not unsent copies");
+    check(OpenClipboard(nullptr) && EmptyClipboard(), "copy as another app");
+    auto copy = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4);
+    check(copy && SetClipboardData(CF_UNICODETEXT, copy), "set copied text");
+    CloseClipboard();
+    noteClipboardChange();
+    auto event = unsentCopy();
+    check(event != 0, "a local copy is unsent");
+    endSend(event, false);
+    check(unsentCopy() == event, "a failed send stays unsent");
+    endSend(event, true);
+    check(!unsentCopy() && !sendingCopy(), "a finished send is synced");
     DestroyWindow(mainWindow);
     RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
     RegCloseKey(temporary);
     RegDeleteTreeW(HKEY_CURRENT_USER, subkey.c_str());
     puts("PASS: private clipboard, Unicode, WIC PNG encode, delayed DIB/PNG "
-         "paste, superseded revision");
+         "paste, superseded revision, sync direction");
     return 0;
   } catch (const winrt::hresult_error &e) {
     fprintf(stderr, "WinRT/WIC failure 0x%08x\n", (unsigned)e.code().value);

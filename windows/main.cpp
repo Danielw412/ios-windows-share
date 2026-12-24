@@ -21,6 +21,7 @@ NOTIFYICONDATAW icon{sizeof icon};
 UINT taskbarCreated;
 std::unique_ptr<Clip> waiting;
 unsigned tries;
+bool doubleClicked;
 enum Command {
   Send = 1,
   Receive,
@@ -32,7 +33,8 @@ enum Command {
   Startup,
   Explorer,
   Options,
-  Quit
+  Quit,
+  Sync
 };
 
 wstring regRead(const wchar_t *path, const wchar_t *key) {
@@ -90,6 +92,9 @@ void menu() {
   auto item = [&](UINT id, const wchar_t *label, bool on = false) {
     AppendMenuW(m, MF_STRING | (on ? MF_CHECKED : 0), id, label);
   };
+  item(Sync, L"Sync now");
+  SetMenuDefaultItem(m, Sync, FALSE);
+  AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   item(Send, L"Send clipboard\tCtrl+Alt+Shift+S");
   item(Receive, L"Receive clipboard\tCtrl+Alt+Shift+R");
   item(Files, L"Send files...");
@@ -172,6 +177,12 @@ void pickFiles() {
 }
 void command(UINT id) {
   switch (id) {
+  case Sync:
+    if (settings().url.empty() || settings().token.empty())
+      command(Options);
+    else
+      requestSync();
+    break;
   case Send:
     sendClipboard(true);
     break;
@@ -247,8 +258,16 @@ LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_APP + 10:
       if (l == WM_RBUTTONUP || l == WM_CONTEXTMENU)
         menu();
-      else if (l == WM_LBUTTONDBLCLK)
+      else if (l == WM_LBUTTONDOWN)
+        doubleClicked = false;
+      else if (l == WM_LBUTTONUP && !doubleClicked)
+        // Wait to see whether this becomes a double-click.
+        SetTimer(h, 4, GetDoubleClickTime(), nullptr);
+      else if (l == WM_LBUTTONDBLCLK) {
+        KillTimer(h, 4);
+        doubleClicked = true;
         command(Options);
+      }
       return 0;
     case WM_COMMAND:
       command(LOWORD(w));
@@ -257,12 +276,16 @@ LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
       command((UINT)w);
       return 0;
     case WM_CLIPBOARDUPDATE:
+      noteClipboardChange();
       if (autoSend && GetClipboardOwner() != h &&
           appliedSequence != GetClipboardSequenceNumber())
         SetTimer(h, 3, 125, nullptr);
       return 0;
     case WM_TIMER:
-      if (w == 3) {
+      if (w == 4) {
+        KillTimer(h, 4);
+        command(Sync);
+      } else if (w == 3) {
         KillTimer(h, 3);
         if (autoSend)
           sendClipboard(false);
@@ -302,6 +325,13 @@ LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
       if (w == PBT_APMRESUMEAUTOMATIC)
         startEvents();
       return TRUE;
+    case SyncReady:
+      if (w == generation)
+        runSync();
+      return 0;
+    case SyncAgain:
+      requestSync();
+      return 0;
     case Refresh:
       startEvents();
       return 0;
@@ -504,6 +534,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     addIcon();
     AddClipboardFormatListener(mainWindow);
+    noteClipboardChange();
     auto mods = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
     bool sendKey = !!RegisterHotKey(mainWindow, Send, mods, 'S');
     bool receiveKey = !!RegisterHotKey(mainWindow, Receive, mods, 'R');

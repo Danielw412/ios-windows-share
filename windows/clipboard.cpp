@@ -3,6 +3,19 @@
 
 namespace {
 Bytes pendingPNG;
+std::mutex copyMutex;
+uint64_t copied{}, sending{}; // event numbers of the unsent and in-flight copy
+DWORD sentSequence{};
+uint64_t beginSend(DWORD sequence) {
+  std::lock_guard lock(copyMutex);
+  sentSequence = sequence;
+  return sending = copied;
+}
+struct SendResult {
+  uint64_t copy;
+  bool sent = false;
+  ~SendResult() { endSend(copy, sent); }
+};
 struct CloseClip {
   ~CloseClip() { CloseClipboard(); }
 };
@@ -99,6 +112,37 @@ UINT pngFormat() {
 }
 DWORD appliedSequence = 0;
 
+void noteClipboardChange() {
+  bool sendable = false;
+  for (UINT fmt : {(UINT)CF_HDROP, pngFormat(), (UINT)CF_DIBV5, (UINT)CF_DIB,
+                   (UINT)CF_UNICODETEXT})
+    sendable = sendable || IsClipboardFormatAvailable(fmt);
+  auto owner = GetClipboardOwner();
+  auto seq = GetClipboardSequenceNumber();
+  std::lock_guard lock(copyMutex);
+  if (!sendable || (owner && owner == mainWindow) || seq == appliedSequence)
+    copied = 0;
+  else if (seq != sentSequence) // Reading a delayed format can raise an update.
+    copied = nextEvent();
+}
+uint64_t unsentCopy() {
+  std::lock_guard lock(copyMutex);
+  return copied == sending ? 0 : copied;
+}
+bool sendingCopy() {
+  std::lock_guard lock(copyMutex);
+  return sending != 0;
+}
+void endSend(uint64_t copy, bool sent) {
+  if (!copy)
+    return;
+  std::lock_guard lock(copyMutex);
+  if (sending == copy)
+    sending = 0;
+  if (sent && copied == copy)
+    copied = 0;
+}
+
 Bytes encodeDib(const void *raw, size_t length) {
   if (length < sizeof(BITMAPINFOHEADER) || length > MaxClip + 4096)
     throw std::runtime_error("Invalid DIB");
@@ -183,7 +227,7 @@ HGLOBAL decodeDib(const Bytes &png) {
   }
   return result.release();
 }
-void sendClipboard(bool manual) {
+void sendClipboard(bool manual, bool sync) {
   if (!OpenClipboard(mainWindow)) {
     if (manual)
       notify(L"The clipboard is busy. Try sending again.");
@@ -196,6 +240,12 @@ void sendClipboard(bool manual) {
       (GetClipboardOwner() == mainWindow ||
        appliedSequence == GetClipboardSequenceNumber() || excluded()))
     return;
+  // A sync click infers the direction, so it must not leak a password.
+  if (sync && excluded()) {
+    notify(L"The last copied item is marked private, so it was not sent. Use "
+           L"Send clipboard to send it anyway.");
+    return;
+  }
   if (IsClipboardFormatAvailable(CF_HDROP)) {
     if (!manual)
       return;
@@ -209,7 +259,7 @@ void sendClipboard(bool manual) {
       path.resize(n);
       paths.emplace_back(path);
     }
-    uploadPaths(std::move(paths));
+    uploadPaths(std::move(paths), beginSend(GetClipboardSequenceNumber()));
     return;
   }
   Bytes body;
@@ -237,13 +287,17 @@ void sendClipboard(bool manual) {
     return;
   }
   auto seq = GetClipboardSequenceNumber();
-  auto condition =
-      manual ? std::optional<wstring>(L"") : automaticWriteCondition();
-  if (!condition)
+  auto condition = manual && !sync ? std::optional<wstring>(L"")
+                                   : automaticWriteCondition();
+  if (!condition) {
+    if (sync)
+      PostMessageW(mainWindow, SyncAgain, 0, 0);
     return;
+  }
   clipboardSends.add(
-      [body = std::move(body), type, dib, manual, seq,
-       condition = *condition]() mutable {
+      [body = std::move(body), type, dib, manual, sync, seq,
+       copy = beginSend(seq), condition = *condition]() mutable {
+        SendResult result{copy};
         if (!manual && (!autoSend || seq != GetClipboardSequenceNumber()))
           return;
         if (dib)
@@ -255,10 +309,15 @@ void sendClipboard(bool manual) {
                   (DWORD)body.size());
         req.write(body.data(), (DWORD)body.size());
         DWORD status = req.response();
-        if (!manual && status == 412)
+        if (status == 412 && (sync || !manual)) {
+          // The iPhone sent something after the snapshot. Decide again.
+          if (sync)
+            PostMessageW(mainWindow, SyncAgain, 0, 0);
           return;
+        }
         if (status != 204)
           throw std::runtime_error("Clipboard upload rejected");
+        result.sent = true;
         if (manual)
           notify(L"Clipboard sent.");
       },
@@ -297,7 +356,10 @@ bool applyClipboard(Clip &c) {
     }
   }
   appliedSequence = GetClipboardSequenceNumber();
+  noteClipboardChange();
   save(L"LastClipboard", c.revision);
+  if (c.announce)
+    notify(L"Clipboard received.");
   return true;
 }
 void renderImage(HWND window, UINT format) {
