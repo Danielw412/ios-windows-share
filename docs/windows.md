@@ -27,10 +27,11 @@ On first start, the **Settings** window opens. Enter the **Relay URL** and **Win
 
 ## Tray menu
 
-Right-click the tray icon to open the menu. Double-click it to open **Settings**. If you can't see it, look under the **^** arrow in the notification area.
+Click the tray icon to [sync](#sync-with-one-click). Right-click it to open the menu, or double-click it to open **Settings**. If you can't see it, look under the **^** arrow in the notification area.
 
 | Item | What it does |
 | --- | --- |
+| Sync now | Does the same as clicking the icon. |
 | Send clipboard (**Ctrl+Alt+Shift+S**) | Sends the current clipboard. If you copied files in Explorer, it sends those files instead. |
 | Receive clipboard (**Ctrl+Alt+Shift+R**) | Fetches the relay clipboard now. |
 | Send files… | Lets you pick files to send. |
@@ -42,6 +43,20 @@ Right-click the tray icon to open the menu. Double-click it to open **Settings**
 | Show Send in File Explorer | Adds **Send with iOS Windows Share** to the right-click menu for files. On Windows 11, it is under **Show more options**. |
 | Settings… | Relay URL and token. |
 | Exit | Closes the app. |
+
+## Sync with one click
+
+Clicking the tray icon checks the relay and acts on whatever happened last:
+
+| Last event | What a click does |
+| --- | --- |
+| You copied text, an image, or files on Windows | Sends them. |
+| The iPhone sent a clipboard item or files | Receives them, even if the automatic options are off. |
+| Everything is already synced | Tells you so and changes nothing. |
+
+- "Last" means the order in which this PC saw the events. Something sent while the PC was offline counts as new when it reconnects.
+- A click never replaces a copy you have not sent yet with an older clipboard item from the iPhone.
+- A click does not send an item that a password manager marked as private. Use **Send clipboard** if you want to send it.
 
 ## How it behaves
 

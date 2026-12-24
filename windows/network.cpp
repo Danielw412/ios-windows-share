@@ -6,6 +6,15 @@ namespace {
 std::mutex revisionMutex;
 unsigned observedGeneration{};
 std::optional<wstring> observedRevision;
+struct RemoteFile {
+  wstring id, name;
+  uint64_t size;
+  int64_t expires;
+  uint64_t event;
+};
+// Guarded by revisionMutex, like the revision above.
+uint64_t remoteClipEvent{}; // 0 unless the iPhone sent the relay clipboard
+std::vector<RemoteFile> remoteFiles;
 void require(BOOL ok) {
   if (!ok)
     throw std::runtime_error("Network request failed");
@@ -66,11 +75,6 @@ void getClip(Clip c) {
   deliver(std::make_unique<Clip>(std::move(c)));
 }
 
-struct RemoteFile {
-  wstring id, name;
-  uint64_t size;
-  int64_t expires;
-};
 bool safeName(const wstring &name) {
   if (name.empty() || name.size() > 180 || name.back() == L'.' ||
       name.back() == L' ' ||
@@ -92,10 +96,14 @@ bool safeName(const wstring &name) {
            wstring(L"0123456789¹²³").find(stem[3]) != wstring::npos);
 }
 
-void download(const RemoteFile &f, unsigned gen) {
-  if (gen != generation || !autoFiles)
+fs::path ledgerFolder() { return stateFolder() / L"received"; }
+// Files requested by a sync click continue across reconnects and do not depend
+// on the automatic download setting.
+void download(const RemoteFile &f, unsigned gen, bool manual) {
+  auto stopped = [&] { return !manual && (gen != generation || !autoFiles); };
+  if (stopped())
     return;
-  auto ledger = stateFolder() / L"received";
+  auto ledger = ledgerFolder();
   fs::create_directories(ledger);
   auto marker = ledger / f.id;
   if (fs::exists(marker))
@@ -136,7 +144,7 @@ void download(const RemoteFile &f, unsigned gen) {
       out.exceptions(std::ios::badbit | std::ios::failbit);
       unsigned char buf[64 * 1024];
       while (auto n = req.read(buf, sizeof buf)) {
-        if (gen != generation || !autoFiles)
+        if (stopped())
           return;
         if (n > f.size - offset)
           throw std::runtime_error("File size changed");
@@ -163,7 +171,7 @@ void pruneUnlisted(const std::vector<RemoteFile> &files) {
   for (const auto &f : files)
     listed.insert(f.id);
   for (const auto &dir :
-       {stateFolder() / L"received", receivedFolder() / L".partial"}) {
+       {ledgerFolder(), receivedFolder() / L".partial"}) {
     if (!fs::exists(dir))
       continue;
     for (const auto &entry : fs::directory_iterator(dir)) {
@@ -173,7 +181,33 @@ void pruneUnlisted(const std::vector<RemoteFile> &files) {
     }
   }
 }
-void onState(const string &json, unsigned gen) {
+void downloadFiles(std::vector<RemoteFile> files, unsigned gen, bool manual) {
+  downloads.add(
+      [files = std::move(files), gen, manual] {
+        if (!manual && (gen != generation || !autoFiles))
+          return;
+        pruneUnlisted(files);
+        bool failed = false;
+        for (const auto &f : files) {
+          try {
+            download(f, gen, manual);
+          } catch (...) {
+            failed = true;
+          }
+        }
+        if (failed && manual)
+          notify(L"A file transfer was interrupted. Click the tray icon to try "
+                 L"again.");
+        else if (failed && gen == generation && autoFiles) {
+          notify(L"A file transfer was interrupted. Retrying in 15 seconds.");
+          Sleep(15000);
+          if (gen == generation && autoFiles)
+            PostMessageW(mainWindow, Refresh, 0, 0);
+        }
+      },
+      true);
+}
+void onState(const string &json, unsigned gen, bool sync) {
   if (gen != generation)
     return;
   auto state = JsonObject::Parse(wide(json));
@@ -186,13 +220,23 @@ void onState(const string &json, unsigned gen) {
     std::lock_guard lock(revisionMutex);
     if (gen != generation)
       return;
+    wstring revision;
+    bool fromPhone = false;
+    if (state.GetNamedValue(L"clipboard").ValueType() ==
+        JsonValueType::Object) {
+      auto item = state.GetNamedObject(L"clipboard");
+      revision = field(item, L"revision");
+      fromPhone = field(item, L"source") != self && validID(revision);
+    }
+    if (!fromPhone)
+      remoteClipEvent = 0;
+    else if (!remoteClipEvent || observedRevision != revision)
+      remoteClipEvent = nextEvent();
     observedGeneration = gen;
-    observedRevision =
-        state.GetNamedValue(L"clipboard").ValueType() == JsonValueType::Object
-            ? field(state.GetNamedObject(L"clipboard"), L"revision")
-            : L"";
+    observedRevision = revision;
   }
-  if (autoReceive && state.HasKey(L"clipboard") &&
+  // A sync click decides for itself whether to receive the clipboard.
+  if (autoReceive && !sync && state.HasKey(L"clipboard") &&
       state.GetNamedValue(L"clipboard").ValueType() == JsonValueType::Object) {
     auto item = state.GetNamedObject(L"clipboard");
     Clip c;
@@ -222,40 +266,34 @@ void onState(const string &json, unsigned gen) {
             true);
     }
   }
-  if (autoFiles && state.HasKey(L"files")) {
+  if (state.HasKey(L"files")) {
     std::vector<RemoteFile> files;
     for (auto v : state.GetNamedArray(L"files")) {
       auto o = v.GetObject();
       RemoteFile f{field(o, L"id"), field(o, L"name"),
                    (uint64_t)o.GetNamedNumber(L"size"),
-                   (int64_t)o.GetNamedNumber(L"expires")};
+                   (int64_t)o.GetNamedNumber(L"expires"), 0};
       if (validID(f.id) && safeName(f.name))
         files.push_back(std::move(f));
     }
-    downloads.add(
-        [files = std::move(files), gen] {
-          if (gen != generation || !autoFiles)
-            return;
-          pruneUnlisted(files);
-          bool failed = false;
-          for (const auto &f : files) {
-            try {
-              download(f, gen);
-            } catch (...) {
-              failed = true;
-            }
-          }
-          if (failed && gen == generation && autoFiles) {
-            notify(L"A file transfer was interrupted. Retrying in 15 seconds.");
-            Sleep(15000);
-            if (gen == generation && autoFiles)
-              PostMessageW(mainWindow, Refresh, 0, 0);
-          }
-        },
-        true);
+    {
+      std::lock_guard lock(revisionMutex);
+      if (gen != generation)
+        return;
+      for (auto &f : files) {
+        auto known = std::find_if(remoteFiles.begin(), remoteFiles.end(),
+                                  [&](const auto &r) { return r.id == f.id; });
+        f.event = known == remoteFiles.end() ? nextEvent() : known->event;
+      }
+      remoteFiles = files;
+    }
+    if (autoFiles)
+      downloadFiles(std::move(files), gen, false);
   }
+  if (sync)
+    PostMessageW(mainWindow, SyncReady, gen, 0);
 }
-void stream(unsigned gen) {
+void stream(unsigned gen, bool sync) {
   winrt::init_apartment(winrt::apartment_type::multi_threaded);
   unsigned delay = 1;
   while (gen == generation) {
@@ -293,7 +331,8 @@ void stream(unsigned gen) {
           if (!line.empty() && line.back() == '\r')
             line.pop_back();
           if (line.empty() && !data.empty()) {
-            onState(data, gen);
+            onState(data, gen, sync);
+            sync = false;
             data.clear();
             delay = 1;
           } else if (line.rfind("data: ", 0) == 0)
@@ -303,6 +342,9 @@ void stream(unsigned gen) {
       }
     } catch (...) {
     }
+    if (sync && gen == generation)
+      notify(L"Could not reach the relay. Check that Tailscale is connected.");
+    sync = false;
     for (unsigned i = 0; i < delay && gen == generation; ++i)
       Sleep(1000);
     delay = std::min(60u, delay * 2);
@@ -420,18 +462,65 @@ std::optional<wstring> automaticWriteCondition() {
 }
 void startEvents() {
   auto gen = ++generation;
-  std::thread(stream, gen).detach();
+  std::thread(stream, gen, false).detach();
 }
-void fetchClipboard(bool manual) {
+uint64_t nextEvent() {
+  static std::atomic<uint64_t> last{0};
+  return ++last;
+}
+SyncPlan planSync(uint64_t local, uint64_t clipboard, uint64_t files) {
+  if (local > clipboard && local > files)
+    return {true, false, false};
+  // Never replace a copy that is newer than the iPhone's clipboard.
+  return {false, clipboard > local, files > 0};
+}
+void requestSync() {
+  // A new stream starts with a full snapshot, so the decision never relies on a
+  // connection that dropped without this PC noticing.
+  auto gen = ++generation;
+  std::thread(stream, gen, true).detach();
+}
+void runSync() {
+  uint64_t clipboard = 0, newestFile = 0;
+  std::vector<RemoteFile> files;
+  {
+    std::lock_guard lock(revisionMutex);
+    if (remoteClipEvent && setting(L"LastClipboard") != observedRevision)
+      clipboard = remoteClipEvent;
+    files = remoteFiles;
+  }
+  for (const auto &f : files)
+    if (!fs::exists(ledgerFolder() / f.id))
+      newestFile = std::max(newestFile, f.event);
+  // Automatic downloads are already under way and need no decision.
+  auto plan = planSync(unsentCopy(), clipboard, autoFiles ? 0 : newestFile);
+  if (plan.send)
+    sendClipboard(true, true);
+  if (plan.clipboard)
+    fetchClipboard(true, true);
+  if (plan.files)
+    downloadFiles(std::move(files), generation, true);
+  if (plan.send || plan.clipboard)
+    return;
+  if (newestFile)
+    notify(L"Receiving files...");
+  else if (sendingCopy())
+    notify(L"Still sending the last copied item.");
+  else
+    notify(L"Everything is up to date.");
+}
+void fetchClipboard(bool manual, bool announce) {
   Clip c;
   c.sequence = GetClipboardSequenceNumber();
   c.generation = generation;
   c.manual = manual;
+  c.announce = announce;
   c.ticket = ++newestClip;
   clipboardWork.add([c] { getClip(c); }, true);
 }
-void uploadPaths(std::vector<fs::path> paths) {
-  if (!uploads.add([paths = std::move(paths)] {
+void uploadPaths(std::vector<fs::path> paths, uint64_t copy) {
+  if (!uploads.add([paths = std::move(paths), copy] {
+        bool allSent = true;
         for (const auto &p : paths) {
           try {
             auto size = fs::file_size(p);
@@ -460,10 +549,14 @@ void uploadPaths(std::vector<fs::path> paths) {
               throw std::runtime_error("Upload rejected");
             notify(L"Sent " + p.filename().wstring());
           } catch (...) {
+            allSent = false;
             notify(L"Could not send " + p.filename().wstring() +
                    L". Check the connection and relay limits.");
           }
         }
-      }))
+        endSend(copy, allSent);
+      })) {
+    endSend(copy, false);
     notify(L"The file upload queue is full.");
+  }
 }

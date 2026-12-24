@@ -84,6 +84,7 @@ Follow the **[step-by-step Shortcuts guide](docs/shortcuts.md)**. The four short
 | iPhone files → Windows | Share photos or files to **Send Files**. They download to `Downloads\iOS Windows Share`. |
 | Windows files → iPhone | Copy files in Explorer and press **Ctrl+Alt+Shift+S**, or choose **Send files…** in the tray. Run **Receive Files** on the iPhone. |
 
+- **Click the tray icon** on Windows to sync in whichever direction is needed. It sends what you copied, or receives what the iPhone sent, depending on which happened last. This works for files too.
 - Text and images up to 8 MB work through the clipboard. For full-size camera photos, use **Send Files**.
 - **Ctrl+Alt+Shift+R** fetches the relay clipboard on Windows on demand.
 - Automatic clipboard sending from Windows is **off** by default, so passwords you copy are not sent. You can turn it on in the tray menu. Even then, the app skips items that password managers mark as private.
